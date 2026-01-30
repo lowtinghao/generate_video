@@ -171,7 +171,18 @@ def handler(job):
         end_image_path_local = process_input(job_input["end_image_url"], task_id, "end_image.jpg", "url")
     elif "end_image_base64" in job_input:
         end_image_path_local = process_input(job_input["end_image_base64"], task_id, "end_image.jpg", "base64")
-    
+
+    # Reference image for SVI PRO
+    reference_image_path = None
+    if "reference_image_path" in job_input:
+        reference_image_path = process_input(job_input["reference_image_path"], task_id, "reference_image.jpg", "path")
+    elif "reference_image_url" in job_input:
+        reference_image_path = process_input(job_input["reference_image_url"], task_id, "reference_image.jpg", "url")
+    elif "reference_image_base64" in job_input:
+        reference_image_path = process_input(job_input["reference_image_base64"], task_id, "reference_image.jpg", "base64")
+
+    use_svi_pro = job_input.get("use_svi_pro", False) and reference_image_path is not None
+
     # LoRA 설정 확인 - 배열로 받아서 처리
     lora_pairs = job_input.get("lora_pairs", [])
     
@@ -181,9 +192,16 @@ def handler(job):
         logger.warning(f"LoRA 개수가 {len(lora_pairs)}개입니다. 최대 4개까지만 지원됩니다. 처음 4개만 사용합니다.")
         lora_pairs = lora_pairs[:4]
     
-    # 워크플로우 파일 선택 (end_image_*가 있으면 FLF2V 워크플로 사용)
-    workflow_file = "/new_Wan22_flf2v_api.json" if end_image_path_local else "/new_Wan22_api.json"
-    logger.info(f"Using {'FLF2V' if end_image_path_local else 'single'} workflow with {lora_count} LoRA pairs")
+    # 워크플로우 파일 선택 (SVI PRO > FLF2V > single)
+    if use_svi_pro:
+        workflow_file = "/new_Wan22_svi_pro_api.json"
+        logger.info(f"Using SVI PRO workflow for character consistency with {lora_count} LoRA pairs")
+    elif end_image_path_local:
+        workflow_file = "/new_Wan22_flf2v_api.json"
+        logger.info(f"Using FLF2V workflow with {lora_count} LoRA pairs")
+    else:
+        workflow_file = "/new_Wan22_api.json"
+        logger.info(f"Using single workflow with {lora_count} LoRA pairs")
     
     prompt = load_workflow(workflow_file)
     
@@ -222,7 +240,13 @@ def handler(job):
     # 엔드 이미지가 있는 경우 617번 노드에 경로 적용 (FLF2V 전용)
     if end_image_path_local:
         prompt["617"]["inputs"]["image"] = end_image_path_local
-    
+
+    # SVI PRO 설정 적용
+    if use_svi_pro:
+        prompt["700"]["inputs"]["image"] = reference_image_path
+        prompt["702"]["inputs"]["length"] = length
+        logger.info(f"SVI PRO: reference={reference_image_path}")
+
     # LoRA 설정 적용 - HIGH LoRA는 노드 279, LOW LoRA는 노드 553
     if lora_count > 0:
         # HIGH LoRA 노드 (279번)
